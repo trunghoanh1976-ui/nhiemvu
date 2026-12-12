@@ -356,3 +356,59 @@ on conflict (name) do nothing;
 
 -- IMPORTANT: create auth users through the approved Auth administration flow,
 -- then create their profiles and unit_members rows. Never insert passwords here.
+
+-- Keep a durable history whenever progress/result/status changes.
+create or replace function public.record_task_update()
+returns trigger language plpgsql security definer
+set search_path = public
+as $$
+begin
+  if new.progress is distinct from old.progress
+    or new.status is distinct from old.status
+    or new.result is distinct from old.result
+    or new.note is distinct from old.note
+  then
+    insert into public.task_updates
+      (task_id, updated_by, progress, status, result, note, update_note)
+    values
+      (new.id, auth.uid(), new.progress, new.status, new.result, new.note, null);
+
+    insert into public.audit_logs(actor_id, action, entity_type, entity_id, details)
+    values (
+      auth.uid(),
+      'update',
+      'task',
+      new.id::text,
+      jsonb_build_object(
+        'progress_changed', new.progress is distinct from old.progress,
+        'status_changed', new.status is distinct from old.status,
+        'result_changed', new.result is distinct from old.result,
+        'note_changed', new.note is distinct from old.note
+      )
+    );
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_record_progress_history on public.tasks;
+create trigger tasks_record_progress_history
+after update on public.tasks
+for each row execute function public.record_task_update();
+
+create or replace function public.record_task_creation()
+returns trigger language plpgsql security definer
+set search_path = public
+as $$
+begin
+  insert into public.audit_logs(actor_id, action, entity_type, entity_id, details)
+  values (auth.uid(), 'insert', 'task', new.id::text,
+          jsonb_build_object('legacy_id', new.legacy_id, 'source', new.source));
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_record_creation on public.tasks;
+create trigger tasks_record_creation
+after insert on public.tasks
+for each row execute function public.record_task_creation();
