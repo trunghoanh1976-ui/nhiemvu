@@ -81,16 +81,9 @@ using (public.current_app_role() = 'admin')
 with check (public.current_app_role() = 'admin');
 
 -- Do not allow client-side changes/deletes to history or directives.
+-- Clients cannot write history rows directly. The SECURITY DEFINER trigger
+-- record_task_update() writes immutable history after an authorized task update.
 drop policy if exists task_updates_insert on public.task_updates;
-create policy task_updates_insert on public.task_updates
-for insert to authenticated
-with check (
-  updated_by = auth.uid()
-  and (
-    public.current_app_role() in ('admin','office')
-    or (public.current_app_role() = 'unit' and public.can_view_task(task_id))
-  )
-);
 drop policy if exists directives_insert on public.directives;
 create policy directives_insert on public.directives
 for insert to authenticated
